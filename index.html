@@ -2,6 +2,109 @@
 
 <title>نظام يراع</title>
 <script>
+/* Shared database (Supabase): login, per-user access enforced by row-level security on the server. */
+window.YRAA_SB={url:'',key:''};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.min.js"></script>
+<style>
+#yLogin{position:fixed;inset:0;z-index:999;background:var(--bg,#F3F5F4);display:grid;place-items:center;padding:16px;font-family:"IBM Plex Sans Arabic",Tahoma,sans-serif}
+#yLogin form{background:#fff;border:1px solid #D9E0DD;border-radius:12px;padding:24px;width:min(360px,100%);display:grid;gap:12px}
+#yLogin h2{margin:0;font-family:"Noto Kufi Arabic",sans-serif;color:#1D6B5E}
+#yLogin input{font:inherit;padding:10px;border:1px solid #D9E0DD;border-radius:8px}
+#yLogin button{font:inherit;padding:10px;border-radius:8px;border:1px solid #1D6B5E;cursor:pointer}
+#yLogin .p{background:#1D6B5E;color:#fff}#yLogin .s{background:#fff;color:#1D6B5E}
+#yLogin .msg{min-height:1.2em;color:#B4352C;font-size:13px;margin:0}
+#yOut{font:inherit;font-size:12px;padding:4px 10px;border:1px solid #D9E0DD;border-radius:999px;background:#fff;cursor:pointer}
+</style>
+<script>
+(function(){
+  const C=window.YRAA_SB;
+  if(!C.url||!C.key||!window.supabase)return;
+  const sb=supabase.createClient(C.url,C.key);
+  const cache=new Map(),subs=new Set();
+  const clone=v=>v==null?v:JSON.parse(JSON.stringify(v));
+  const isObj=v=>v&&typeof v==='object'&&!Array.isArray(v);
+  const merge=(a,b)=>{const o=isObj(a)?{...a}:{};for(const k in b)o[k]=isObj(b[k])&&isObj(o[k])?merge(o[k],b[k]):clone(b[k]);return o};
+  const err=e=>({code:e?.code==='42501'||/row-level security/i.test(e?.message||'')?'invalid_argument':(e?.code||'error'),message:e?.message});
+  const docSnap=p=>({id:p.split('/').pop(),exists:cache.has(p),data:()=>clone(cache.get(p))});
+  const collSnap=c=>({docs:[...cache.keys()].filter(p=>p.startsWith(c+'/')).map(p=>({id:p.slice(c.length+1),data:()=>clone(cache.get(p))}))});
+  const fire=p=>subs.forEach(s=>{if(s.doc===p)s.cb(docSnap(p));else if(s.coll&&p.startsWith(s.coll+'/'))s.cb(collSnap(s.coll))});
+  const setC=(p,d)=>{if(d===undefined)cache.delete(p);else cache.set(p,d);fire(p)};
+  let channel=null;
+  const live=()=>{if(channel)return;channel=sb.channel('docs').on('postgres_changes',{event:'*',schema:'public',table:'docs'},ch=>{
+    if(ch.eventType==='DELETE')setC(ch.old.path,undefined);else setC(ch.new.path,ch.new.data)}).subscribe()};
+  const loadDoc=async p=>{const {data,error}=await sb.from('docs').select('path,data').eq('path',p).maybeSingle();if(error)throw err(error);if(data)cache.set(p,data.data);else cache.delete(p)};
+  const loadColl=async c=>{const {data,error}=await sb.from('docs').select('path,data').eq('coll',c);if(error)throw err(error);
+    for(const p of [...cache.keys()])if(p.startsWith(c+'/'))cache.delete(p);for(const r of data)cache.set(r.path,r.data)};
+  const refresh=()=>subs.forEach(s=>(s.doc?loadDoc(s.doc).then(()=>s.cb(docSnap(s.doc))):loadColl(s.coll).then(()=>s.cb(collSnap(s.coll)))).catch(()=>{}));
+  addEventListener('focus',refresh);setInterval(refresh,60000);
+  const upsert=async(p,d)=>{const {error}=await sb.from('docs').upsert({path:p,data:d,updated_at:new Date().toISOString()});if(error)throw err(error);setC(p,d)};
+  const doc=p=>({id:p.split('/').pop(),
+    set:d=>upsert(p,clone(d)),
+    update:async d=>{if(!cache.has(p))await loadDoc(p);return upsert(p,merge(cache.get(p),d))},
+    delete:async()=>{const {error}=await sb.from('docs').delete().eq('path',p);if(error)throw err(error);setC(p,undefined)},
+    get:async()=>{await loadDoc(p);return docSnap(p)},
+    onSnapshot(cb,onErr){const s={doc:p,cb};subs.add(s);live();loadDoc(p).then(()=>cb(docSnap(p)),e=>onErr?.(e));return()=>subs.delete(s)}});
+  const collection=c=>({doc:id=>doc(c+'/'+id),
+    get:async()=>{await loadColl(c);return collSnap(c)},
+    onSnapshot(cb,onErr){const s={coll:c,cb};subs.add(s);live();loadColl(c).then(()=>cb(collSnap(c)),e=>onErr?.(e));return()=>subs.delete(s)}});
+
+  let me=null,role=null;
+  const assets={async upload(f){
+    if(f.size>20*1024*1024)throw {code:'too_large'};
+    const ext=(f.name.match(/\.[A-Za-z0-9]+$/)||[''])[0];
+    const path=me.id+'/'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)+ext;
+    const {error}=await sb.storage.from('files').upload(path,f,{contentType:f.type});if(error)throw err(error);
+    return {id:'sb:'+path};
+  }};
+  window.yraaFileUrl=id=>id.startsWith('sb:')?'#yf:'+encodeURIComponent(id.slice(3)):'#';
+  const fileCache={};
+  document.addEventListener('click',async ev=>{
+    const a=ev.target.closest?.('a[href^="#yf:"]');if(!a)return;ev.preventDefault();ev.stopPropagation();
+    const path=decodeURIComponent(a.getAttribute('href').slice(4));const w=window.open('','_blank');
+    const {data,error}=await sb.storage.from('files').createSignedUrl(path,300);
+    if(error||!data){w?.close();alert('تعذر فتح الملف');return}
+    if(w)w.location=data.signedUrl;else location.href=data.signedUrl;
+  },true);
+  /* Images inside attachment lists: swap the placeholder src for a signed URL once rendered. */
+  new MutationObserver(()=>document.querySelectorAll('img[src^="#yf:"]').forEach(async img=>{
+    const path=decodeURIComponent(img.getAttribute('src').slice(4));img.removeAttribute('src');
+    if(!fileCache[path]){const {data}=await sb.storage.from('files').createSignedUrl(path,3600);fileCache[path]=data?.signedUrl||''}
+    if(fileCache[path])img.src=fileCache[path];
+  })).observe(document.documentElement,{subtree:true,childList:true});
+
+  const user={id:async()=>'u_'+me.id,canEdit:async()=>role==='owner'||role==='coord',isOwner:async()=>role==='owner',can:async()=>true,
+    profiles:async ids=>{const o={};for(const i of ids)if(i==='u_'+me.id)o[i]={name:me.email};return o}};
+
+  function loginForm(){return new Promise(done=>{
+    const box=document.createElement('div');box.id='yLogin';
+    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="email" placeholder="البريد الإلكتروني" dir="ltr" required autocomplete="email"><input name="p" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" required minlength="6" autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><button class="s" type="button" name="up">إنشاء حساب جديد</button><button class="s" type="button" name="fp" style="border:0">نسيت كلمة المرور</button></form>';
+    document.body.appendChild(box);
+    const f=box.querySelector('form'),msg=box.querySelector('.msg'),say=(t,ok)=>{msg.textContent=t;msg.style.color=ok?'#1F7A4A':'#B4352C'};
+    const val=()=>({email:f.e.value.trim(),password:f.p.value});
+    f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);const {data,error}=await sb.auth.signInWithPassword(val());
+      if(error)return say(/confirm/i.test(error.message)?'أكّد بريدك أولاً من الرسالة التي وصلتك':'البريد أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
+    f.up.onclick=async()=>{if(!f.reportValidity())return;say('جارٍ إنشاء الحساب…',1);const {data,error}=await sb.auth.signUp({...val(),options:{emailRedirectTo:location.href.split('#')[0]}});
+      if(error)return say(/registered/i.test(error.message)?'هذا البريد مسجل مسبقاً، اضغط دخول':'تعذر إنشاء الحساب: '+error.message);
+      if(data.session){box.remove();done(data.user)}else say('أُنشئ الحساب. افتح الرسالة التي وصلت بريدك لتأكيده ثم ادخل.',1)};
+    f.fp.onclick=async()=>{if(!f.e.value)return say('اكتب بريدك أولاً');const {error}=await sb.auth.resetPasswordForEmail(f.e.value.trim(),{redirectTo:location.href.split('#')[0]});
+      say(error?'تعذر الإرسال':'أرسلنا رابط تغيير كلمة المرور إلى بريدك',!error)};
+  })}
+  let ready=null;
+  async function start(){
+    const {data:{session}}=await sb.auth.getSession();
+    me=session?.user||await loginForm();
+    if(location.hash.includes('type=recovery')){const p=prompt('اكتب كلمة المرور الجديدة (6 أحرف على الأقل)');if(p&&p.length>=6)await sb.auth.updateUser({password:p})}
+    const {data}=await sb.rpc('my_role');role=data||null;
+    const top=document.querySelector('.top-in');
+    if(top){const b=document.createElement('button');b.id='yOut';b.textContent='خروج ('+me.email+')';b.onclick=async()=>{await sb.auth.signOut();location.reload()};top.appendChild(b)}
+    if(role!=='owner')document.querySelector('label.role')?.setAttribute('hidden','');
+    return {db:{doc,collection},assets,user};
+  }
+  window.claude={use:async n=>{ready=ready||start();return (await ready)[n]}};
+})();
+</script>
+<script>
 /* Local persistence: stands in for the hosted database using this browser's localStorage. */
 (function(){
   if(window.claude?.use)return;
@@ -416,7 +519,7 @@ async function uploadFiles(input){
     if(!ok){toast('نوع الملف غير مدعوم: '+f.name+' (المسموح صور JPG/PNG أو PDF)');continue}
     if(assets){
       try{const r=await assets.upload(f);out.push({id:r.id,name:f.name,type:f.type})}
-      catch(e){toast(e.code==='too_large'?'الملف أكبر من 1.5 ميجا (حد الحفظ في المتصفح): '+f.name:'تعذر رفع '+f.name)}
+      catch(e){toast(e.code==='too_large'?(window.YRAA_SB?.url?'الملف أكبر من 20 ميجا: ':'الملف أكبر من 1.5 ميجا (حد الحفظ في المتصفح): ')+f.name:'تعذر رفع '+f.name)}
     }else if(mode!=='live'){out.push({url:URL.createObjectURL(f),name:f.name,type:f.type})}
     else toast('رفع المرفقات متاح لمن يملك صلاحية التحرير فقط');
   }
@@ -540,7 +643,7 @@ function renderChrome(){
   $('#today').textContent=gdate(today())+' · '+hijri(today());
   $('#entSeg').hidden=STAFF||COORD;$('.role').hidden=STAFF||COORD;
   const m=$('#mode');m.className='mode'+(mode==='live'?' live':'');
-  m.textContent=mode==='live'?(readOnly?'عرض فقط':'محفوظ في هذا المتصفح'):mode==='local'?'تجربة دون حفظ':'جارٍ التحميل…';
+  m.textContent=mode==='live'?(readOnly?'عرض فقط':(window.YRAA_SB?.url?'متصل · البيانات محفوظة':'محفوظ في هذا المتصفح')):mode==='local'?'تجربة دون حفظ':'جارٍ التحميل…';
   m.title=mode==='local'?'هذه النسخة لا تصل إلى قاعدة البيانات، وما تضيفه يختفي عند إعادة التحميل':'';
   $('#entSeg').innerHTML=[['ALL','الكل'],...Object.entries(ENT).map(([k,v])=>[k,v.short])].map(([k,v])=>`<button type="button" data-ent="${k}" aria-pressed="${UI.entity===k}">${v}</button>`).join('');
   $('#roleSel').innerHTML=Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${UI.role===k?'selected':''}>${v}</option>`).join('');
@@ -1040,7 +1143,7 @@ function docForm(e){
     fld('docTitle','وصف (اختياري)',inp('docTitle'),'full'),fileFld('الملف')].join(''),
   async(d,form)=>{
     if(!form.files.files.length)return formErr('اختر ملفاً.');
-    const files=await uploadFiles(form.files);if(!files.length)return formErr('لم يُرفع الملف. المسموح صور JPG/PNG أو PDF حتى 1.5 ميجا.');
+    const files=await uploadFiles(form.files);if(!files.length)return formErr('لم يُرفع الملف. المسموح صور JPG/PNG أو PDF حتى '+(window.YRAA_SB?.url?'20':'1.5')+' ميجا.');
     await put('employees',{...e,docs:[...(e.docs||[]),{docType:d.docType,docTitle:d.docTitle,expiry:d.expiry,files,at:new Date().toISOString()}]});
     toast('أضيف الملف');return true});
 }

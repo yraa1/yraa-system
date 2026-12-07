@@ -1,6 +1,53 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 
 <title>نظام يراع</title>
+<script>
+/* Local persistence: stands in for the hosted database using this browser's localStorage. */
+(function(){
+  if(window.claude?.use)return;
+  const KEY='yraa.db',FKEY='yraa.file.';
+  let store={};try{store=JSON.parse(localStorage.getItem(KEY)||'{}')}catch{store={}}
+  const subs=new Set();
+  const clone=v=>v==null?v:JSON.parse(JSON.stringify(v));
+  const isObj=v=>v&&typeof v==='object'&&!Array.isArray(v);
+  const merge=(a,b)=>{const o=isObj(a)?{...a}:{};for(const k in b)o[k]=isObj(b[k])&&isObj(o[k])?merge(o[k],b[k]):clone(b[k]);return o};
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){throw {code:'quota',message:'مساحة التخزين في المتصفح ممتلئة'}}};
+  const docSnap=p=>({id:p.split('/').pop(),exists:p in store,data:()=>clone(store[p])});
+  const collSnap=c=>({docs:Object.keys(store).filter(p=>p.startsWith(c+'/')&&p.split('/').length===2).map(p=>({id:p.slice(c.length+1),data:()=>clone(store[p])}))});
+  const fire=p=>setTimeout(()=>subs.forEach(s=>{
+    if(s.doc&&(p===null||s.doc===p))s.cb(docSnap(s.doc));
+    else if(s.coll&&(p===null||p.startsWith(s.coll+'/')))s.cb(collSnap(s.coll));
+  }),0);
+  const write=(p,fn)=>{const old=store[p];fn();try{save()}catch(e){if(old===undefined)delete store[p];else store[p]=old;throw e}fire(p)};
+  const doc=p=>({id:p.split('/').pop(),
+    set:async d=>write(p,()=>{store[p]=clone(d)}),
+    update:async d=>write(p,()=>{store[p]=merge(store[p],d)}),
+    delete:async()=>write(p,()=>{delete store[p]}),
+    get:async()=>docSnap(p),
+    onSnapshot(cb){const s={doc:p,cb};subs.add(s);setTimeout(()=>cb(docSnap(p)),0);return()=>subs.delete(s)}});
+  const collection=c=>({doc:id=>doc(c+'/'+id),
+    get:async()=>collSnap(c),
+    onSnapshot(cb){const s={coll:c,cb};subs.add(s);setTimeout(()=>cb(collSnap(c)),0);return()=>subs.delete(s)}});
+  addEventListener('storage',e=>{if(e.key===KEY){try{store=JSON.parse(e.newValue||'{}')}catch{}fire(null)}});
+  const db={doc,collection};
+  const assets={async upload(f){
+    if(f.size>1.5*1024*1024)throw {code:'too_large'};
+    const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
+    const id='f'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    try{localStorage.setItem(FKEY+id,url)}catch{throw {code:'quota'}}
+    return {id};
+  }};
+  const blobs={};
+  window.yraaFileUrl=id=>{
+    if(blobs[id])return blobs[id];
+    const d=localStorage.getItem(FKEY+id);if(!d)return '#';
+    const [h,b]=d.split(','),bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+    return blobs[id]=URL.createObjectURL(new Blob([u],{type:h.slice(5).split(';')[0]}));
+  };
+  const user={id:async()=>'local-admin',canEdit:async()=>true,isOwner:async()=>true,can:async()=>true,profiles:async()=>({})};
+  window.claude={use:async n=>({db,assets,user})[n]};
+})();
+</script>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Kufi+Arabic:wght@600;700&display=swap">
@@ -369,13 +416,13 @@ async function uploadFiles(input){
     if(!ok){toast('نوع الملف غير مدعوم: '+f.name+' (المسموح صور JPG/PNG أو PDF)');continue}
     if(assets){
       try{const r=await assets.upload(f);out.push({id:r.id,name:f.name,type:f.type})}
-      catch(e){toast(e.code==='too_large'?'الملف أكبر من 20 ميجا: '+f.name:'تعذر رفع '+f.name)}
+      catch(e){toast(e.code==='too_large'?'الملف أكبر من 1.5 ميجا (حد الحفظ في المتصفح): '+f.name:'تعذر رفع '+f.name)}
     }else if(mode!=='live'){out.push({url:URL.createObjectURL(f),name:f.name,type:f.type})}
     else toast('رفع المرفقات متاح لمن يملك صلاحية التحرير فقط');
   }
   return out;
 }
-const fileUrl=f=>f.id?'/_blob/'+f.id:f.url;
+const fileUrl=f=>f.id?(window.yraaFileUrl?yraaFileUrl(f.id):'/_blob/'+f.id):f.url;
 function filesHTML(list){
   if(!list?.length)return '<span class="sub">لا توجد مرفقات</span>';
   return '<div class="files">'+list.map(f=>`<a class="file" href="${esc(fileUrl(f))}" target="_blank" rel="noopener">${f.type?.startsWith('image/')?`<img src="${esc(fileUrl(f))}" alt="" loading="lazy">`:'<span class="ic">PDF</span>'}<span>${esc(f.name)}</span></a>`).join('')+'</div>';
@@ -493,7 +540,7 @@ function renderChrome(){
   $('#today').textContent=gdate(today())+' · '+hijri(today());
   $('#entSeg').hidden=STAFF||COORD;$('.role').hidden=STAFF||COORD;
   const m=$('#mode');m.className='mode'+(mode==='live'?' live':'');
-  m.textContent=mode==='live'?(readOnly?'عرض فقط':'متصل · البيانات محفوظة'):mode==='local'?'تجربة دون حفظ':'جارٍ التحميل…';
+  m.textContent=mode==='live'?(readOnly?'عرض فقط':'محفوظ في هذا المتصفح'):mode==='local'?'تجربة دون حفظ':'جارٍ التحميل…';
   m.title=mode==='local'?'هذه النسخة لا تصل إلى قاعدة البيانات، وما تضيفه يختفي عند إعادة التحميل':'';
   $('#entSeg').innerHTML=[['ALL','الكل'],...Object.entries(ENT).map(([k,v])=>[k,v.short])].map(([k,v])=>`<button type="button" data-ent="${k}" aria-pressed="${UI.entity===k}">${v}</button>`).join('');
   $('#roleSel').innerHTML=Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${UI.role===k?'selected':''}>${v}</option>`).join('');
@@ -993,7 +1040,7 @@ function docForm(e){
     fld('docTitle','وصف (اختياري)',inp('docTitle'),'full'),fileFld('الملف')].join(''),
   async(d,form)=>{
     if(!form.files.files.length)return formErr('اختر ملفاً.');
-    const files=await uploadFiles(form.files);if(!files.length)return formErr('لم يُرفع الملف. المسموح صور JPG/PNG أو PDF حتى 20 ميجا.');
+    const files=await uploadFiles(form.files);if(!files.length)return formErr('لم يُرفع الملف. المسموح صور JPG/PNG أو PDF حتى 1.5 ميجا.');
     await put('employees',{...e,docs:[...(e.docs||[]),{docType:d.docType,docTitle:d.docTitle,expiry:d.expiry,files,at:new Date().toISOString()}]});
     toast('أضيف الملف');return true});
 }

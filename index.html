@@ -81,13 +81,13 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
     box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="email" placeholder="البريد الإلكتروني" dir="ltr" required autocomplete="email"><input name="p" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" required minlength="6" autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><button class="s" type="button" name="up">إنشاء حساب جديد</button><button class="s" type="button" name="fp" style="border:0">نسيت كلمة المرور</button></form>';
     document.body.appendChild(box);
     const f=box.querySelector('form'),msg=box.querySelector('.msg'),say=(t,ok)=>{msg.textContent=t;msg.style.color=ok?'#1F7A4A':'#B4352C'};
-    const val=()=>({email:f.e.value.trim(),password:f.p.value});
+    const val=()=>({email:f.e.value.trim().toLowerCase(),password:f.p.value});
     f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);const {data,error}=await sb.auth.signInWithPassword(val());
       if(error)return say(/confirm/i.test(error.message)?'أكّد بريدك أولاً من الرسالة التي وصلتك':'البريد أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
     f.up.onclick=async()=>{if(!f.reportValidity())return;say('جارٍ إنشاء الحساب…',1);const {data,error}=await sb.auth.signUp({...val(),options:{emailRedirectTo:location.href.split('#')[0]}});
       if(error)return say(/registered/i.test(error.message)?'هذا البريد مسجل مسبقاً، اضغط دخول':'تعذر إنشاء الحساب: '+error.message);
       if(data.session){box.remove();done(data.user)}else say('أُنشئ الحساب. افتح الرسالة التي وصلت بريدك لتأكيده ثم ادخل.',1)};
-    f.fp.onclick=async()=>{if(!f.e.value)return say('اكتب بريدك أولاً');const {error}=await sb.auth.resetPasswordForEmail(f.e.value.trim(),{redirectTo:location.href.split('#')[0]});
+    f.fp.onclick=async()=>{if(!f.e.value)return say('اكتب بريدك أولاً');const {error}=await sb.auth.resetPasswordForEmail(f.e.value.trim().toLowerCase(),{redirectTo:location.href.split('#')[0]});
       say(error?'تعذر الإرسال':'أرسلنا رابط تغيير كلمة المرور إلى بريدك',!error)};
   })}
   let ready=null;

@@ -444,7 +444,7 @@ async function boot(){
   db.collection('attendance').onSnapshot(s=>{const o={};s.docs.forEach(d=>o[d.id]=d.data());S.attendance=o;loaded.attendance=true;render()},()=>{});
   db.collection('punches').onSnapshot(s=>{const o={};s.docs.forEach(d=>o[d.id]=d.data());S.punches=o;render()},()=>{});
   db.doc('sync/status').onSnapshot(s=>{S.sync=s.exists?s.data():null;render()},()=>{});
-  db.doc('settings/main').onSnapshot(s=>{S.settings={...DEFAULT_SETTINGS,...(s.exists?s.data():{})};render()},()=>{});
+  db.doc('settings/main').onSnapshot(s=>{S.settings={...DEFAULT_SETTINGS,...(s.exists?s.data():{})};applyCompanies();render()},()=>{});
   renderChrome();
 }
 function goLocal(){mode='local';for(const k of ['employees','leaves','orders','revenues','attendance','tasks'])loaded[k]=true;renderChrome();render()}
@@ -514,8 +514,14 @@ async function publishInfo(){
     try{await db.doc('myinfo/'+e.userId).set({...body,h})}catch{}
   }
 }
+/* Companies added from Settings extend the three built-in ones. */
+function applyCompanies(){
+  for(const c of S.settings.companies||[]){ENT[c.key]={name:c.name,short:c.short||c.name,custom:true};if(!REV_TYPES[c.key])REV_TYPES[c.key]=['مبيعات','خدمات','أخرى']}
+  for(const k of Object.keys(ENT))if(ENT[k].custom&&!(S.settings.companies||[]).some(c=>c.key===k))delete ENT[k];
+  renderChrome();
+}
 async function saveSettings(s){
-  if(mode!=='live'){S.settings=s;render();return}
+  if(mode!=='live'){S.settings=s;applyCompanies();render();return}
   await db.doc('settings/main').set(s);
 }
 async function uploadFiles(input){
@@ -667,9 +673,11 @@ function renderRail(){
 }
 
 /* ---------- render ---------- */
-let deferred=false;
+let deferred=false,setDirty=false;
+document.addEventListener('input',ev=>{if(ev.target.closest?.('#setForm'))setDirty=true});
 function render(){
   const a=document.activeElement;
+  if(setDirty&&UI.view==='settings'&&$('#setForm')){renderRail();return}
   if(a&&$('#main').contains(a)&&a.matches('input,select,textarea')){if(!deferred){deferred=true;a.addEventListener('blur',()=>{deferred=false;setTimeout(render,0)},{once:true})}return}
   renderRail();
   const m=$('#main');
@@ -1224,7 +1232,11 @@ function vRevenue(r){
 /* ----- settings ----- */
 function vSettings(){
   const s=S.settings,can=UI.role==='gm';
+  const used=k=>S.employees.some(e=>e.entity===k)||S.orders.some(o=>o.entity===k)||S.revenues.some(r=>r.entity===k);
   return `<div class="head"><h2>الإعدادات</h2></div>
+  <section class="panel"><div class="head" style="margin-bottom:8px"><h3>الشركات</h3>${can?'<button class="btn sm" type="button" data-act="addCo">+ إضافة شركة</button>':''}</div>
+    <div class="list">${Object.entries(ENT).map(([k,v])=>`<div><span>${entTag(k)} <b>${esc(v.name)}</b></span><span class="actions">${can&&v.custom?`<button class="btn sm" type="button" data-act="editCo" data-id="${esc(k)}">تعديل</button>${used(k)?'':`<button class="btn sm bad" type="button" data-act="delCo" data-id="${esc(k)}">حذف</button>`}`:''}</span></div>`).join('')}</div>
+  </section>
   <form class="panel" id="setForm"><div class="db" style="padding:0">
     ${fld('workStart','بداية الدوام',inp('workStart',s.workStart,'time'))}${fld('workEnd','نهاية الدوام',inp('workEnd',s.workEnd,'time'))}
     ${fld('grace','سماح التأخير (دقيقة)',inp('grace',s.grace,'number','min="0"'))}${fld('hoursPerDay','ساعات العمل اليومية',inp('hoursPerDay',s.hoursPerDay,'number','min="1"'))}
@@ -1338,7 +1350,7 @@ async function lvStep(id,ok){
 }
 
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3500)}
-function go(v){UI.view=v;UI.empId=UI.orderId=UI.revId=null;try{history.replaceState(null,'','#'+v)}catch{}render();window.scrollTo(0,0)}
+function go(v){setDirty=false;UI.view=v;UI.empId=UI.orderId=UI.revId=null;try{history.replaceState(null,'','#'+v)}catch{}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',async ev=>{
   const t=ev.target.closest('[data-ent],[data-view],[data-act],[data-open-emp],[data-open-order],[data-open-rev],[data-pof],[data-lvf],[data-revf],[data-eos],[data-goto],[data-tf],[data-rqf]');if(!t)return;
@@ -1360,6 +1372,12 @@ document.addEventListener('click',async ev=>{
   try{
     if(a==='linkAcc'){const e=emp(ds.id);openDlg('ربط حساب: '+e.name,fld('code','رمز حساب الموظف',inp('code',e.userId||'','text','dir="ltr" placeholder="u_..."'),'full')+'<p class="sub" style="grid-column:1/-1;margin:0">يفتح الموظف رابط الموقع بحسابه ويرسل لك الرمز الظاهر له. اترك الخانة فارغة لإلغاء الربط.</p>',
       async d=>{const c=d.code.trim();if(c&&!/^u_[A-Za-z0-9_-]+$/.test(c))return formErr('الرمز غير صحيح، ويبدأ بـ u_');await linkAccount(e,c);toast(c?'رُبط الحساب':'أُلغي الربط');return true})}
+    if(a==='addCo'||a==='editCo'){const c=a==='editCo'?(S.settings.companies||[]).find(x=>x.key===ds.id):null;
+      openDlg(c?'تعديل شركة':'إضافة شركة',fld('name','اسم الشركة',inp('name',c?.name||'','text','required'),'full')+fld('short','الاسم المختصر (يظهر في القوائم)',inp('short',c?.short||''),'full'),
+        async d=>{if(!d.name.trim())return formErr('اكتب اسم الشركة.');const n={key:c?.key||('C'+uid().slice(0,6).toUpperCase()),name:d.name.trim(),short:d.short.trim()||d.name.trim()};
+          const list=(S.settings.companies||[]).filter(x=>x.key!==n.key).concat(n);
+          try{await saveSettings({...S.settings,companies:list})}catch(e){return formErr('تعذر الحفظ ('+(e?.code||'خطأ')+')')}toast(c?'عُدّلت الشركة':'أُضيفت الشركة');return true})}
+    if(a==='delCo'){if(!confirm('حذف هذه الشركة؟'))return;await saveSettings({...S.settings,companies:(S.settings.companies||[]).filter(x=>x.key!==ds.id)});if(UI.entity===ds.id)UI.entity='ALL';toast('حُذفت الشركة')}
     if(a==='reqNew')reqForm();
     if(['reqEdit','reqCancel','reqForward','reqReturn','reqReject','reqApprove'].includes(a))await reqStep(a,ds.id);
     if(a==='taskNew')taskForm({},ds.emp);
@@ -1404,7 +1422,7 @@ document.addEventListener('change',async ev=>{
 document.addEventListener('input',ev=>{if(ev.target.id==='q'){UI.q=ev.target.value;clearTimeout(window._qt);window._qt=setTimeout(()=>{const q0=$('#q');if(!q0||document.activeElement!==q0)return;const p=q0.selectionStart;q0.blur();render();const q=$('#q');if(q){q.focus();q.setSelectionRange(p,p)}},350)}});
 document.addEventListener('submit',async ev=>{
   if(ev.target.id==='setForm'){ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));
-    await saveSettings({workStart:d.workStart,workEnd:d.workEnd,grace:+d.grace||0,hoursPerDay:+d.hoursPerDay||8,annualPerYear:+d.annualPerYear||30,flex:Object.fromEntries(Object.keys(ENT).map(k=>[k,Math.round((+d['flex_'+k]||0)*60)])),flexLate:Object.fromEntries(Object.keys(ENT).map(k=>[k,d['flexLate_'+k]||''])),threshold:+d.threshold||0,emergencyDays:+d.emergencyDays||0,accounts:{YRA:d.acc_YRA,WTH:d.acc_WTH,WQF:d.acc_WQF}});toast('حُفظت الإعدادات');return}
+    saveSettings({workStart:d.workStart,workEnd:d.workEnd,grace:+d.grace||0,hoursPerDay:+d.hoursPerDay||8,annualPerYear:+d.annualPerYear||30,flex:Object.fromEntries(Object.keys(ENT).map(k=>[k,Math.round((+d['flex_'+k]||0)*60)])),flexLate:Object.fromEntries(Object.keys(ENT).map(k=>[k,d['flexLate_'+k]||''])),threshold:+d.threshold||0,emergencyDays:+d.emergencyDays||0,accounts:Object.fromEntries(Object.keys(ENT).map(k=>[k,d['acc_'+k]||''])),companies:S.settings.companies||[]}).then(()=>{setDirty=false;toast('حُفظت الإعدادات');render()},e=>toast('تعذر حفظ الإعدادات ('+(e?.code||e?.message||'خطأ')+')'));return}
   if(ev.target.id==='dlgForm'){ev.preventDefault();if(!dlgSubmit)return;const f=ev.target,d=Object.fromEntries([...new FormData(f)].filter(([k,v])=>typeof v==='string'));
     $('#dlgOk').disabled=true;try{const ok=await dlgSubmit(d,f);if(ok===true){closeDlg();render()}}catch(e){if(e?.message!=='ro')formErr('تعذر الحفظ، حاول مرة أخرى.')}finally{$('#dlgOk').disabled=false}}
 });

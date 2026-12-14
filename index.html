@@ -732,7 +732,7 @@ const emptyEmp=()=>`<div class="empty"><b>لا يوجد موظفون بعد</b>�
 function vEmployees(){
   if(UI.empId&&emp(UI.empId))return vEmployee(emp(UI.empId));
   const q=UI.q.trim(),list=S.employees.filter(inEnt).filter(e=>!q||(e.name+e.title+e.empNo+e.dept).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-  return `<div class="head"><h2>الموظفون</h2><input type="search" id="q" placeholder="بحث بالاسم أو الوظيفة" value="${esc(UI.q)}" aria-label="بحث"><button class="btn pri" data-act="newEmp">+ موظف جديد</button></div>
+  return `<div class="head"><h2>الموظفون</h2><input type="search" id="q" placeholder="بحث بالاسم أو الوظيفة" value="${esc(UI.q)}" aria-label="بحث"><button class="btn" data-act="moveMany">نقل موظفين إلى شركة</button><button class="btn pri" data-act="newEmp">+ موظف جديد</button></div>
   ${list.length?`<div class="tbl"><table><thead><tr><th>الاسم</th><th>الجهة</th><th>الوظيفة</th><th>تاريخ التعيين</th><th>مدة الخدمة</th><th>إجمالي الراتب</th><th>نهاية العقد</th></tr></thead><tbody>${
     list.map(e=>{const ce=e.contractEnd;const c=!ce?chip('غير محدد'):ce<today()?chip(gdate(ce),'bad'):ce<=addDays(today(),60)?chip(gdate(ce),'warn'):gdate(ce);
     return `<tr class="click" data-open-emp="${e.id}"><td><b>${esc(e.name)}</b>${ex(e)}</td><td>${entTag(e.entity)}</td><td>${esc(e.title)}</td><td>${gdate(e.hireDate)}</td><td>${yearsLabel(serviceYears(e))}</td><td class="num">${money(wage(e))}</td><td>${c}</td></tr>`}).join('')
@@ -742,7 +742,8 @@ function vEmployee(e){
   const b=balances(e),eo=eosb(e,UI.eosReason||'end'),lvs=S.leaves.filter(l=>l.empId===e.id).sort((a,b)=>b.from<a.from?-1:1).slice(0,8);
   const kv=(pairs)=>`<dl class="kv">${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${v||'—'}</dd>`).join('')}</dl>`;
   return `<div><button class="back" data-act="backEmp">→ كل الموظفين</button></div>
-  <div class="head"><h2>${esc(e.name)}${ex(e)}</h2>${entTag(e.entity)}<button class="btn" data-act="linkAcc" data-id="${e.id}">${e.userId?'حساب مرتبط ✓':'ربط حساب'}</button><button class="btn" data-act="editEmp" data-id="${e.id}">تعديل البيانات</button></div>
+  <div class="head"><h2>${esc(e.name)}${ex(e)}</h2>${entTag(e.entity)}<button class="btn" data-act="linkAcc" data-id="${e.id}">${e.userId?'حساب مرتبط ✓':'ربط حساب'}</button><button class="btn" data-act="moveEmp" data-id="${e.id}">نقل إلى شركة</button><button class="btn" data-act="editEmp" data-id="${e.id}">تعديل البيانات</button></div>
+  ${(e.transfers||[]).length?`<p class="sub" style="margin:0">سجل النقل: ${e.transfers.map(t=>`من ${esc(ENT[t.from]?.short||t.from)} إلى ${esc(ENT[t.to]?.short||t.to)} في ${gdate(t.date)}`).join(' · ')}</p>`:''}
   ${empAttendanceReport(e)}
   <div class="grid2">
     <section class="panel"><h3>البيانات الأساسية</h3>${kv([['الرقم الوظيفي',esc(e.empNo)],['الهوية / الإقامة',esc(e.nid)+(e.nidExpiry?` <span class="sub">تنتهي ${gdate(e.nidExpiry)}</span>`:'')],['الجنسية',esc(e.nationality)],['الجوال',esc(e.phone)],['القسم',esc(e.dept)],['المسمى الوظيفي',esc(e.title)],['الآيبان',esc(e.iban)]])}</section>
@@ -1372,6 +1373,15 @@ document.addEventListener('click',async ev=>{
   try{
     if(a==='linkAcc'){const e=emp(ds.id);openDlg('ربط حساب: '+e.name,fld('code','رمز حساب الموظف',inp('code',e.userId||'','text','dir="ltr" placeholder="u_..."'),'full')+'<p class="sub" style="grid-column:1/-1;margin:0">يفتح الموظف رابط الموقع بحسابه ويرسل لك الرمز الظاهر له. اترك الخانة فارغة لإلغاء الربط.</p>',
       async d=>{const c=d.code.trim();if(c&&!/^u_[A-Za-z0-9_-]+$/.test(c))return formErr('الرمز غير صحيح، ويبدأ بـ u_');await linkAccount(e,c);toast(c?'رُبط الحساب':'أُلغي الربط');return true})}
+    if(a==='moveEmp'||a==='moveMany'){
+      const one=a==='moveEmp'?emp(ds.id):null,pool=S.employees.filter(inEnt).sort((x,y)=>x.name.localeCompare(y.name,'ar'));
+      const pick=one?'':fld('emps','الموظفون',`<div class="list" style="max-height:260px;overflow:auto">${pool.map(e=>`<label style="display:flex;gap:8px;align-items:center;justify-content:flex-start;padding:6px 0"><input type="checkbox" name="emp_${e.id}" value="1" style="width:auto;flex:none;margin:0"> ${esc(e.name)} ${entTag(e.entity)}</label>`).join('')}</div>`,'full');
+      openDlg(one?'نقل '+one.name+' إلى شركة':'نقل موظفين إلى شركة',pick+fld('to','إلى الشركة',sel('to',entOpts(),one?.entity||defEnt()))+fld('date','تاريخ النقل',inp('date',today(),'date','required')),
+        async d=>{const ids=one?[one.id]:Object.keys(d).filter(k=>k.startsWith('emp_')).map(k=>k.slice(4));
+          if(!ids.length)return formErr('اختر موظفاً واحداً على الأقل.');
+          const at=new Date().toISOString();let n=0;
+          for(const id of ids){const e=emp(id);if(!e||e.entity===d.to)continue;await put('employees',{...e,entity:d.to,transfers:[...(e.transfers||[]),{from:e.entity,to:d.to,date:d.date||today(),at}]});n++}
+          toast(n?`نُقل ${n} موظف إلى ${ENT[d.to]?.short}`:'الموظفون في هذه الشركة أصلاً');return true},'نقل')}
     if(a==='addCo'||a==='editCo'){const c=a==='editCo'?(S.settings.companies||[]).find(x=>x.key===ds.id):null;
       openDlg(c?'تعديل شركة':'إضافة شركة',fld('name','اسم الشركة',inp('name',c?.name||'','text','required'),'full')+fld('short','الاسم المختصر (يظهر في القوائم)',inp('short',c?.short||''),'full'),
         async d=>{if(!d.name.trim())return formErr('اكتب اسم الشركة.');const n={key:c?.key||('C'+uid().slice(0,6).toUpperCase()),name:d.name.trim(),short:d.short.trim()||d.name.trim()};

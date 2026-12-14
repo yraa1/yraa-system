@@ -642,7 +642,7 @@ function poCan(o){
   return a;
 }
 const poWaitingMe=o=>poCan(o).some(a=>['approve','pay'].includes(a));
-const lvCan=l=>(l.status==='pending_mgr'&&UI.role==='gm')||(l.status==='pending_hr'&&UI.role==='hr');
+const lvCan=l=>(l.status==='pending_mgr'||l.status==='pending_hr')&&UI.role==='gm';
 
 /* ---------- chrome ---------- */
 function renderChrome(){
@@ -1107,7 +1107,7 @@ function vLeaves(){
   const f=UI.lvFilter,list=S.leaves.filter(inEnt).filter(l=>f==='all'||(f==='pending'?l.status.startsWith('pending'):l.status===f)).sort((a,b)=>(b.createdAt||'')<(a.createdAt||'')?-1:1);
   return `<div class="head"><h2>الإجازات والاستئذان</h2><button class="btn pri" data-act="newLeave">+ طلب جديد</button></div>
   <div class="filters">${[['pending','بانتظار الاعتماد'],['approved','معتمدة'],['rejected','مرفوضة'],['all','الكل']].map(([k,v])=>`<button type="button" data-lvf="${k}" aria-pressed="${f===k}">${v}</button>`).join('')}</div>
-  <p class="sub" style="margin:0">مسار الاعتماد: المدير المباشر (المدير العام في هذا النموذج) ثم الموارد البشرية.</p>
+  <p class="sub" style="margin:0">يعتمد المدير العام الطلب، ويصبح معتمداً مباشرة.</p>
   ${balancesTable()}
   ${list.length?`<div class="tbl"><table><thead><tr><th>الموظف</th><th>النوع</th><th>الفترة</th><th>المدة</th><th>السبب</th><th>المرفقات</th><th>الحالة</th><th></th></tr></thead><tbody>${list.map(l=>{
     const per=l.kind==='permission'&&l.fromTime?`${gdate(l.from)} · ${esc(l.fromTime)} إلى ${esc(l.toTime)}`:`${gdate(l.from)}${l.to&&l.to!==l.from?' إلى '+gdate(l.to):''}`;
@@ -1332,8 +1332,8 @@ async function poStep(action){
 async function lvStep(id,ok){
   const l=S.leaves.find(x=>x.id===id);if(!l)return;
   let note='';if(!ok){note=await askNote('رفض الطلب',true,'رفض');if(note===null)return}
-  const st=!ok?'rejected':l.status==='pending_mgr'?'pending_hr':'approved';
-  await put('leaves',{...l,status:st,history:[...(l.history||[]),{...who(),at:new Date().toISOString(),action:ok?(l.status==='pending_mgr'?'اعتماد المدير':'اعتماد الموارد البشرية'):'رفض',note}]});
+  const st=!ok?'rejected':'approved';
+  await put('leaves',{...l,status:st,history:[...(l.history||[]),{...who(),at:new Date().toISOString(),action:ok?'اعتماد المدير':'رفض',note}]});
   toast(!ok?'رُفض الطلب':st==='approved'?'اعتُمد الطلب نهائياً':'اعتُمد وأُحيل للموارد البشرية');
 }
 

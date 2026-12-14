@@ -14,7 +14,7 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
 #yLogin button{font:inherit;padding:10px;border-radius:8px;border:1px solid #1D6B5E;cursor:pointer}
 #yLogin .p{background:#1D6B5E;color:#fff}#yLogin .s{background:#fff;color:#1D6B5E}
 #yLogin .msg{min-height:1.2em;color:#B4352C;font-size:13px;margin:0}
-#yOut{font:inherit;font-size:12px;padding:4px 10px;border:1px solid #D9E0DD;border-radius:999px;background:#fff;cursor:pointer}
+.yBtn{font:inherit;font-size:12px;padding:4px 10px;border:1px solid #D9E0DD;border-radius:999px;background:#fff;cursor:pointer}
 </style>
 <script>
 (function(){
@@ -78,18 +78,23 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
 
   function loginForm(){return new Promise(done=>{
     const box=document.createElement('div');box.id='yLogin';
-    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="email" placeholder="البريد الإلكتروني" dir="ltr" required autocomplete="email"><input name="p" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" required minlength="6" autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><button class="s" type="button" name="up">إنشاء حساب جديد</button><button class="s" type="button" name="fp" style="border:0">نسيت كلمة المرور</button></form>';
+    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="text" placeholder="اسم المستخدم" dir="ltr" required autocomplete="username" autocapitalize="none"><input name="p" type="password" placeholder="كلمة المرور" dir="ltr" required autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><p style="margin:0;font-size:12px;color:#5B6866">نسيت كلمة المرور؟ اطلب من مدير النظام إعادة تعيينها.</p></form>';
     document.body.appendChild(box);
     const f=box.querySelector('form'),msg=box.querySelector('.msg'),say=(t,ok)=>{msg.textContent=t;msg.style.color=ok?'#1F7A4A':'#B4352C'};
-    const val=()=>({email:f.e.value.trim().toLowerCase(),password:f.p.value});
-    f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);const {data,error}=await sb.auth.signInWithPassword(val());
-      if(error)return say(/confirm/i.test(error.message)?'أكّد بريدك أولاً من الرسالة التي وصلتك':'البريد أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
-    f.up.onclick=async()=>{if(!f.reportValidity())return;say('جارٍ إنشاء الحساب…',1);const {data,error}=await sb.auth.signUp({...val(),options:{emailRedirectTo:location.href.split('#')[0]}});
-      if(error)return say(/registered/i.test(error.message)?'هذا البريد مسجل مسبقاً، اضغط دخول':'تعذر إنشاء الحساب: '+error.message);
-      if(data.session){box.remove();done(data.user)}else say('أُنشئ الحساب. افتح الرسالة التي وصلت بريدك لتأكيده ثم ادخل.',1)};
-    f.fp.onclick=async()=>{if(!f.e.value)return say('اكتب بريدك أولاً');const {error}=await sb.auth.resetPasswordForEmail(f.e.value.trim().toLowerCase(),{redirectTo:location.href.split('#')[0]});
-      say(error?'تعذر الإرسال':'أرسلنا رابط تغيير كلمة المرور إلى بريدك',!error)};
+    f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);
+      const {data,error}=await sb.auth.signInWithPassword({email:loginEmail(f.e.value),password:f.p.value});
+      if(error)return say('اسم المستخدم أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
   })}
+  /* Usernames without "@" map to a placeholder address; accounts are created by the system admin. */
+  const USER_DOMAIN='@yraa1.github.io';
+  const loginEmail=v=>{v=v.trim().toLowerCase();return v.includes('@')?v:v+USER_DOMAIN};
+  const shortName=e=>(e||'').endsWith(USER_DOMAIN)?e.slice(0,-USER_DOMAIN.length):e;
+  async function changePassword(){
+    const p=prompt('اكتب كلمة المرور الجديدة (8 أحرف على الأقل)');if(p==null)return;
+    if(p.length<8)return alert('كلمة المرور قصيرة، 8 أحرف على الأقل');
+    if(prompt('أعد كتابة كلمة المرور الجديدة')!==p)return alert('الكلمتان غير متطابقتين');
+    const {error}=await sb.auth.updateUser({password:p});alert(error?'تعذر التغيير: '+error.message:'تم تغيير كلمة المرور');
+  }
   let ready=null;
   async function start(){
     const {data:{session}}=await sb.auth.getSession();
@@ -97,7 +102,8 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
     if(location.hash.includes('type=recovery')){const p=prompt('اكتب كلمة المرور الجديدة (6 أحرف على الأقل)');if(p&&p.length>=6)await sb.auth.updateUser({password:p})}
     const {data}=await sb.rpc('my_role');role=data||null;
     const top=document.querySelector('.top-in');
-    if(top){const b=document.createElement('button');b.id='yOut';b.textContent='خروج ('+me.email+')';b.onclick=async()=>{await sb.auth.signOut();location.reload()};top.appendChild(b)}
+    if(top){const c=document.createElement('button');c.id='yPw';c.className='yBtn';c.textContent='تغيير كلمة المرور';c.onclick=changePassword;top.appendChild(c);
+      const b=document.createElement('button');b.id='yOut';b.className='yBtn';b.textContent='خروج ('+shortName(me.email)+')';b.onclick=async()=>{await sb.auth.signOut();location.reload()};top.appendChild(b)}
     if(role!=='owner')document.querySelector('label.role')?.setAttribute('hidden','');
     return {db:{doc,collection},assets,user};
   }
@@ -1029,7 +1035,7 @@ function vMyTasks(){
   const list=S.tasks.slice().sort(taskSort),open=list.filter(taskOpen);
   return `<div class="head"><h2>مهامي</h2><span class="sub">${open.length} مفتوحة · ${list.filter(taskLate).length} متأخرة</span></div>
   ${list.length?`<div class="tbl"><table><thead><tr><th>المهمة</th><th>الأولوية</th><th>الموعد</th><th>الحالة</th><th></th></tr></thead><tbody>${list.map(x=>taskRow(x,false)).join('')}</tbody></table></div>`:'<div class="panel empty"><b>لا توجد مهام لك الآن</b>ستظهر هنا المهام المسندة إليك.</div>'}
-  <section class="panel"><h3>رمز حسابك</h3><p class="sub" style="margin:0 0 8px">أرسل هذا الرمز للمدير مرة واحدة ليربط حسابك ببياناتك.</p><code dir="ltr" style="overflow-wrap:anywhere">${esc(myId||'')}</code></section>`;
+  ${S.myinfo?'':`<section class="panel"><h3>رمز حسابك</h3><p class="sub" style="margin:0 0 8px">أرسل هذا الرمز للمدير مرة واحدة ليربط حسابك ببياناتك.</p><code dir="ltr" style="overflow-wrap:anywhere">${esc(myId||'')}</code></section>`}`;
 }
 
 /* ----- tasks assigned to employees ----- */

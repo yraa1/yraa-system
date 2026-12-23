@@ -78,12 +78,24 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
 
   function loginForm(){return new Promise(done=>{
     const box=document.createElement('div');box.id='yLogin';
-    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="text" placeholder="اسم المستخدم" dir="ltr" required autocomplete="username" autocapitalize="none"><input name="p" type="password" placeholder="كلمة المرور" dir="ltr" required autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><p style="margin:0;font-size:12px;color:#5B6866">نسيت كلمة المرور؟ اطلب من مدير النظام إعادة تعيينها.</p></form>';
+    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="text" inputmode="numeric" placeholder="رقم الهوية" dir="ltr" required autocomplete="username" autocapitalize="none"><input name="p" type="password" placeholder="كلمة المرور (أو رمز التفعيل أول مرة)" dir="ltr" required autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><p style="margin:0;font-size:12px;color:#5B6866">نسيت كلمة المرور؟ اطلب من مدير النظام إعادة تعيينها.</p></form>';
     document.body.appendChild(box);
     const f=box.querySelector('form'),msg=box.querySelector('.msg'),say=(t,ok)=>{msg.textContent=t;msg.style.color=ok?'#1F7A4A':'#B4352C'};
     f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);
       const {data,error}=await sb.auth.signInWithPassword({email:loginEmail(f.e.value),password:f.p.value});
-      if(error)return say('اسم المستخدم أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
+      if(error)return say('رقم الهوية أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
+  })}
+  /* First login: the account was opened with a one-time activation code; the employee must choose their own password before going on. */
+  function firstPasswordForm(){return new Promise(done=>{
+    const box=document.createElement('div');box.id='yLogin';
+    box.innerHTML='<form><h2>أنشئ كلمة المرور</h2><p style="margin:0;color:#5B6866">هذا أول دخول لك. اختر كلمة مرور خاصة بك، وستدخل بها من الآن مع رقم الهوية.</p><input name="a" type="password" placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)" dir="ltr" required minlength="8" autocomplete="new-password"><input name="b" type="password" placeholder="أعد كتابتها" dir="ltr" required autocomplete="new-password"><p class="msg"></p><button class="p">حفظ والدخول</button></form>';
+    document.body.appendChild(box);
+    const f=box.querySelector('form'),msg=box.querySelector('.msg');
+    f.onsubmit=async e=>{e.preventDefault();
+      if(f.a.value.length<8)return msg.textContent='كلمة المرور قصيرة، 8 أحرف على الأقل';
+      if(f.a.value!==f.b.value)return msg.textContent='الكلمتان غير متطابقتين';
+      msg.textContent='';const {data,error}=await sb.auth.updateUser({password:f.a.value,data:{pw_set:true}});
+      if(error)return msg.textContent='تعذر الحفظ: '+error.message;box.remove();done(data.user)};
   })}
   /* Usernames without "@" map to a placeholder address; accounts are created by the system admin. */
   const USER_DOMAIN='@yraa1.github.io';
@@ -93,12 +105,14 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
     const p=prompt('اكتب كلمة المرور الجديدة (8 أحرف على الأقل)');if(p==null)return;
     if(p.length<8)return alert('كلمة المرور قصيرة، 8 أحرف على الأقل');
     if(prompt('أعد كتابة كلمة المرور الجديدة')!==p)return alert('الكلمتان غير متطابقتين');
-    const {error}=await sb.auth.updateUser({password:p});alert(error?'تعذر التغيير: '+error.message:'تم تغيير كلمة المرور');
+    const {error}=await sb.auth.updateUser({password:p,data:{pw_set:true}});alert(error?'تعذر التغيير: '+error.message:'تم تغيير كلمة المرور');
   }
   let ready=null;
   async function start(){
     const {data:{session}}=await sb.auth.getSession();
-    me=session?.user||await loginForm();
+    /* Refresh first so a changed username or role on the server is picked up without signing out. */
+    if(session){const {data:r}=await sb.auth.refreshSession();me=r?.user||session.user}else me=await loginForm();
+    if(me.user_metadata?.pw_set===false)me=await firstPasswordForm();
     if(location.hash.includes('type=recovery')){const p=prompt('اكتب كلمة المرور الجديدة (6 أحرف على الأقل)');if(p&&p.length>=6)await sb.auth.updateUser({password:p})}
     const {data}=await sb.rpc('my_role');role=data||null;
     const top=document.querySelector('.top-in');

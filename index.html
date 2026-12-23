@@ -78,23 +78,33 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
 
   function loginForm(){return new Promise(done=>{
     const box=document.createElement('div');box.id='yLogin';
-    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="text" inputmode="numeric" placeholder="رقم الهوية" dir="ltr" required autocomplete="username" autocapitalize="none"><input name="p" type="password" placeholder="كلمة المرور (أو رمز التفعيل أول مرة)" dir="ltr" required autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><p style="margin:0;font-size:12px;color:#5B6866">نسيت كلمة المرور؟ اطلب من مدير النظام إعادة تعيينها.</p></form>';
+    box.innerHTML='<form><h2>يراع</h2><p style="margin:0;color:#5B6866">سجّل الدخول بحسابك</p><input name="e" type="text" inputmode="numeric" placeholder="رقم الهوية" dir="ltr" required autocomplete="username" autocapitalize="none"><input name="p" type="password" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password"><p class="msg"></p><button class="p" name="in">دخول</button><p style="margin:0;font-size:12px;color:#5B6866">أول دخول؟ اكتب رقم هويتك فقط واضغط دخول، ثم أنشئ كلمة مرورك.<br>نسيت كلمة المرور؟ اطلب من المدير إعادة تعيينها.</p></form>';
     document.body.appendChild(box);
     const f=box.querySelector('form'),msg=box.querySelector('.msg'),say=(t,ok)=>{msg.textContent=t;msg.style.color=ok?'#1F7A4A':'#B4352C'};
     f.onsubmit=async e=>{e.preventDefault();say('جارٍ الدخول…',1);
-      const {data,error}=await sb.auth.signInWithPassword({email:loginEmail(f.e.value),password:f.p.value});
+      const id=f.e.value.trim();
+      if(!f.p.value){
+        const {data:need}=await sb.rpc('yraa_needs_setup',{p_nid:id});
+        if(!need)return say('اكتب كلمة المرور');
+        const pw=await firstPasswordForm(true);if(!pw)return say('');
+        const {data:ok,error:ce}=await sb.rpc('yraa_claim',{p_nid:id,p_pw:pw});
+        if(ce||!ok)return say('تعذر إنشاء كلمة المرور، حاول مرة أخرى');
+        f.p.value=pw;
+      }
+      const {data,error}=await sb.auth.signInWithPassword({email:loginEmail(id),password:f.p.value});
       if(error)return say('رقم الهوية أو كلمة المرور غير صحيحة');box.remove();done(data.user)};
   })}
   /* First login: the account was opened with a one-time activation code; the employee must choose their own password before going on. */
-  function firstPasswordForm(){return new Promise(done=>{
-    const box=document.createElement('div');box.id='yLogin';
+  function firstPasswordForm(local){return new Promise(done=>{
+    const box=document.createElement('div');box.id='yLogin';box.style.zIndex=1000;
     box.innerHTML='<form><h2>أنشئ كلمة المرور</h2><p style="margin:0;color:#5B6866">هذا أول دخول لك. اختر كلمة مرور خاصة بك، وستدخل بها من الآن مع رقم الهوية.</p><input name="a" type="password" placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)" dir="ltr" required minlength="8" autocomplete="new-password"><input name="b" type="password" placeholder="أعد كتابتها" dir="ltr" required autocomplete="new-password"><p class="msg"></p><button class="p">حفظ والدخول</button></form>';
     document.body.appendChild(box);
     const f=box.querySelector('form'),msg=box.querySelector('.msg');
     f.onsubmit=async e=>{e.preventDefault();
       if(f.a.value.length<8)return msg.textContent='كلمة المرور قصيرة، 8 أحرف على الأقل';
       if(f.a.value!==f.b.value)return msg.textContent='الكلمتان غير متطابقتين';
-      msg.textContent='';const {data,error}=await sb.auth.updateUser({password:f.a.value,data:{pw_set:true}});
+      msg.textContent='';if(local){box.remove();return done(f.a.value)}
+      const {data,error}=await sb.auth.updateUser({password:f.a.value,data:{pw_set:true}});
       if(error)return msg.textContent='تعذر الحفظ: '+error.message;box.remove();done(data.user)};
   })}
   /* Usernames without "@" map to a placeholder address; accounts are created by the system admin. */
@@ -107,6 +117,7 @@ window.YRAA_SB={url:'https://bncohvedesnzzocljjby.supabase.co',key:'sb_publishab
     if(prompt('أعد كتابة كلمة المرور الجديدة')!==p)return alert('الكلمتان غير متطابقتين');
     const {error}=await sb.auth.updateUser({password:p,data:{pw_set:true}});alert(error?'تعذر التغيير: '+error.message:'تم تغيير كلمة المرور');
   }
+  window.yraaResetPw=async uid=>{const {data,error}=await sb.rpc('yraa_reset_pw',{p_uid:uid});return !error&&data};
   let ready=null;
   async function start(){
     const {data:{session}}=await sb.auth.getSession();
@@ -756,7 +767,7 @@ function vEmployee(e){
   const b=balances(e),eo=eosb(e,UI.eosReason||'end'),lvs=S.leaves.filter(l=>l.empId===e.id).sort((a,b)=>b.from<a.from?-1:1).slice(0,8);
   const kv=(pairs)=>`<dl class="kv">${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${v||'—'}</dd>`).join('')}</dl>`;
   return `<div><button class="back" data-act="backEmp">→ كل الموظفين</button></div>
-  <div class="head"><h2>${esc(e.name)}${ex(e)}</h2>${entTag(e.entity)}<button class="btn" data-act="linkAcc" data-id="${e.id}">${e.userId?'حساب مرتبط ✓':'ربط حساب'}</button><button class="btn" data-act="moveEmp" data-id="${e.id}">نقل إلى شركة</button><button class="btn" data-act="editEmp" data-id="${e.id}">تعديل البيانات</button></div>
+  <div class="head"><h2>${esc(e.name)}${ex(e)}</h2>${entTag(e.entity)}<button class="btn" data-act="linkAcc" data-id="${e.id}">${e.userId?'حساب مرتبط ✓':'ربط حساب'}</button>${e.userId&&window.yraaResetPw?`<button class="btn" data-act="resetPw" data-id="${e.id}">إعادة تعيين كلمة المرور</button>`:''}<button class="btn" data-act="moveEmp" data-id="${e.id}">نقل إلى شركة</button><button class="btn" data-act="editEmp" data-id="${e.id}">تعديل البيانات</button></div>
   ${(e.transfers||[]).length?`<p class="sub" style="margin:0">سجل النقل: ${e.transfers.map(t=>`من ${esc(ENT[t.from]?.short||t.from)} إلى ${esc(ENT[t.to]?.short||t.to)} في ${gdate(t.date)}`).join(' · ')}</p>`:''}
   ${empAttendanceReport(e)}
   <div class="grid2">
@@ -1415,6 +1426,8 @@ document.addEventListener('click',async ev=>{
     if(a==='refreshScans')refreshForm();
     if(a==='newEmp')empForm();
     if(a==='editEmp')empForm(emp(ds.id));
+    if(a==='resetPw'){const e=emp(ds.id);if(e?.userId&&confirm('إعادة تعيين كلمة مرور '+e.name+'؟ ستتوقف كلمة مروره الحالية، ويدخل برقم هويته فقط لينشئ كلمة جديدة.'))
+      alert(await yraaResetPw(e.userId.slice(2))?'تمت إعادة التعيين. أخبر الموظف أن يدخل برقم هويته فقط ثم ينشئ كلمة مرور جديدة.':'تعذرت إعادة التعيين (حسابات المديرين تُعاد من قاعدة البيانات).')}
     if(a==='backEmp'){UI.empId=null;render()}
     if(a==='backPO'){UI.orderId=null;render()}
     if(a==='backRev'){UI.revId=null;render()}
